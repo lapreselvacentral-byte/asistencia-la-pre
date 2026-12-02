@@ -9,6 +9,8 @@
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
   <style>
+    * { box-sizing: border-box; }
+
     body {
       font-family: Arial, sans-serif;
       background: #f1f5f9;
@@ -24,20 +26,20 @@
       background: white;
       border-radius: 14px;
       text-align: center;
+      box-shadow: 0 3px 15px #00000012;
     }
 
     h1 { color: #174b82; }
 
-    select, input, button {
+    input, button {
       width: 100%;
       padding: 14px;
       margin-top: 14px;
       border-radius: 8px;
       font-size: 16px;
-      box-sizing: border-box;
     }
 
-    select, input {
+    input {
       border: 1px solid #cbd5e1;
       background: white;
     }
@@ -52,9 +54,17 @@
 
     button:disabled {
       opacity: .6;
+      cursor: wait;
     }
 
-    #lector { margin-top: 20px; }
+    .secundario {
+      background: #64748b;
+    }
+
+    #lector {
+      width: 100%;
+      margin-top: 20px;
+    }
 
     #estado {
       margin-top: 18px;
@@ -63,162 +73,349 @@
       border-radius: 8px;
       overflow-wrap: anywhere;
     }
+
+    #formularioPersonal {
+      display: none;
+      margin-top: 20px;
+      padding: 15px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      text-align: left;
+    }
+
+    #formularioPersonal h2 {
+      color: #174b82;
+      text-align: center;
+      font-size: 19px;
+    }
+
+    #nombreSede {
+      font-weight: bold;
+      color: #174b82;
+      text-align: center;
+      margin: 12px 0;
+    }
+
+    .ayuda {
+      font-size: 12px;
+      color: #64748b;
+      text-align: center;
+    }
+
+    #nuevoRegistro {
+      display: none;
+    }
   </style>
 </head>
 
 <body>
-  <div class="container">
-    <h1>LA PRE</h1>
-    <strong>CONTROL DE ASISTENCIA QR</strong>
-    <p>Registro de ingreso y salida del personal</p>
 
-    <select id="sede">
-      <option value="">Seleccionar sede</option>
-      <option value="SED001">La Merced</option>
-      <option value="SED002">San Ramón</option>
-      <option value="SED003">Oxapampa</option>
-    </select>
+<div class="container">
 
-    <input
-      type="password"
-      id="pin"
-      placeholder="PIN del encargado"
-      inputmode="numeric"
-      autocomplete="off"
-    >
+  <h1>LA PRE</h1>
+  <strong>CONTROL DE ASISTENCIA QR</strong>
+  <p>Registro de ingreso del personal</p>
 
-    <button id="iniciar" onclick="iniciarEscaner()">
-      ACTIVAR CÁMARA
-    </button>
+  <div id="lector"></div>
 
-    <button onclick="detenerEscaner()">
-      DETENER CÁMARA
-    </button>
+  <button id="iniciar" onclick="iniciarEscaner()">
+    ESCANEAR QR DE LA SEDE
+  </button>
 
-   <div id="lector" style="width:100%; min-height:300px; margin-top:20px;"></div>
-    <div id="estado">Selecciona tu sede e ingresa el PIN.</div>
+  <button class="secundario" onclick="detenerEscaner()">
+    DETENER CÁMARA
+  </button>
+
+  <div id="estado">
+    Activa la cámara y escanea el código QR colocado en tu sede.
   </div>
 
-  <script>
-    const WORKER_URL =
-      'https://asistencia-la-pre-api.lapreselvacentral.workers.dev/';
+  <div id="formularioPersonal">
 
-    let escaner = null;
-    let procesando = false;
+    <h2>IDENTIFICACIÓN DEL TRABAJADOR</h2>
 
-    async function iniciarEscaner() {
-      const sede = document.getElementById('sede').value;
-      const pin = document.getElementById('pin').value.trim();
-      const estado = document.getElementById('estado');
-      const iniciar = document.getElementById('iniciar');
+    <div id="nombreSede"></div>
+
+    <form id="formulario">
+
+      <label for="dni"><strong>DNI</strong></label>
+      <input
+        type="text"
+        id="dni"
+        maxlength="8"
+        inputmode="numeric"
+        pattern="[0-9]{8}"
+        placeholder="Ingresa tu DNI"
+        autocomplete="username"
+        required
+      >
+
+      <label for="pin" style="display:block; margin-top:14px;">
+        <strong>PIN PERSONAL</strong>
+      </label>
+
+      <input
+        type="password"
+        id="pin"
+        maxlength="6"
+        inputmode="numeric"
+        pattern="[0-9]{6}"
+        placeholder="Ingresa tu PIN de 6 números"
+        autocomplete="current-password"
+        required
+      >
+
+      <p class="ayuda">
+        Utiliza tu DNI y el PIN personal que registraste.
+      </p>
+
+      <button type="submit" id="registrar">
+        REGISTRAR MI INGRESO
+      </button>
+
+    </form>
+
+    <button class="secundario" onclick="volverAlEscaner()">
+      ESCANEAR OTRA VEZ
+    </button>
+
+  </div>
+
+  <button id="nuevoRegistro" onclick="volverAlEscaner()">
+    NUEVO REGISTRO
+  </button>
+
+</div>
+
+<script>
+
+  const WORKER_URL =
+    'https://asistencia-la-pre-api.lapreselvacentral.workers.dev/';
+
+  const sedes = {
+    'SED001': 'La Merced',
+    'SED002': 'San Ramón',
+    'SED003': 'Oxapampa'
+  };
+
+  let escaner = null;
+  let idSedeEscaneada = '';
+  let procesando = false;
+
+  const estado = document.getElementById('estado');
+  const formularioPersonal =
+    document.getElementById('formularioPersonal');
+
+  const formulario = document.getElementById('formulario');
+  const botonRegistrar = document.getElementById('registrar');
+
+  function identificarSede(contenidoQR) {
+    const contenido = String(contenidoQR || '').trim();
+
+    // QR con el ID directamente.
+    if (sedes[contenido]) return contenido;
+
+    // QR que contiene un JSON con idSede.
+    try {
+      const objeto = JSON.parse(contenido);
+      const id = String(objeto.idSede || objeto.sede || '').trim();
+
+      if (sedes[id]) return id;
+    } catch (e) {}
+
+    // QR que contiene una URL con idSede o sede.
+    try {
+      const url = new URL(contenido);
+      const id = String(
+        url.searchParams.get('idSede') ||
+        url.searchParams.get('sede') ||
+        ''
+      ).trim();
+
+      if (sedes[id]) return id;
+    } catch (e) {}
+
+    return '';
+  }
+
+  async function iniciarEscaner() {
+    const iniciar = document.getElementById('iniciar');
+
+    try {
+      if (!window.Html5Qrcode) {
+        throw new Error('No se pudo cargar el lector QR.');
+      }
+
+      if (escaner) {
+        if (escaner.isScanning) await escaner.stop();
+        await escaner.clear();
+      }
+
+      escaner = new Html5Qrcode('lector');
+
+      iniciar.disabled = true;
+      estado.textContent = 'Solicitando acceso a la cámara...';
+
+      await escaner.start(
+        { facingMode: 'environment' },
+        {
+          fps: 10,
+          qrbox: { width: 250, height: 250 }
+        },
+        codigo => procesarQR(codigo)
+      );
+
+      estado.textContent =
+        'Cámara activada. Escanea el QR fijo de tu sede.';
+
+    } catch (error) {
+      iniciar.disabled = false;
+      estado.textContent =
+        'No se pudo abrir la cámara: ' + error.message;
+    }
+  }
+
+  async function procesarQR(codigo) {
+    if (procesando) return;
+
+    procesando = true;
+
+    try {
+      const sede = identificarSede(codigo);
 
       if (!sede) {
-        estado.textContent = 'Primero selecciona una sede.';
-        return;
-      }
+        estado.textContent =
+          'QR no reconocido. Escanea el QR oficial de tu sede.';
 
-      if (!pin) {
-        estado.textContent = 'Ingresa el PIN del encargado.';
-        return;
-      }
-
-      try {
-        if (escaner) {
-          if (escaner.isScanning) await escaner.stop();
-          await escaner.clear();
-        }
-
-        escaner = new Html5Qrcode('lector');
-
-        iniciar.disabled = true;
-        estado.textContent = 'Solicitando acceso a la cámara...';
-
-        await escaner.start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 250, height: 250 } },
-          codigo => procesarQR(codigo)
-        );
-
-        estado.textContent = 'Cámara activada. Escanea un QR.';
-
-      } catch (error) {
-        iniciar.disabled = false;
-        estado.textContent = 'Error al abrir la cámara: ' + error;
-      }
-    }
-
-    async function procesarQR(codigo) {
-      if (procesando) return;
-
-      procesando = true;
-
-      const estado = document.getElementById('estado');
-      const sede = document.getElementById('sede').value;
-      const pin = document.getElementById('pin').value.trim();
-
-      try {
-        if (escaner && escaner.isScanning) {
-          escaner.pause(true);
-        }
-
-        estado.textContent = 'QR detectado. Registrando asistencia...';
-
-        const respuesta = await fetch(WORKER_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            codigo: codigo,
-            idSede: sede,
-            pin: pin
-          })
-        });
-
-        const textoRespuesta = await respuesta.text();
-console.log('Respuesta del servidor:', textoRespuesta);
-
-let datos;
-try {
-  datos = JSON.parse(textoRespuesta);
-} catch (error) {
-  throw new Error('El servidor no devolvió JSON. Respuesta: ' + textoRespuesta);
-}
-
-        if (!respuesta.ok || !datos.correcto) {
-          throw new Error(datos.mensaje || 'No se pudo registrar la asistencia.');
-        }
-
-        estado.textContent = '✅ ' + datos.mensaje;
-
-      } catch (error) {
-        estado.textContent = '❌ ' + error.message;
-
-      } finally {
         setTimeout(() => {
           procesando = false;
+        }, 2000);
 
-          if (escaner && escaner.isScanning) {
-            escaner.resume();
-          }
-        }, 2500);
+        return;
       }
+
+      idSedeEscaneada = sede;
+
+      if (escaner && escaner.isScanning) {
+        await escaner.stop();
+      }
+
+      document.getElementById('nombreSede').textContent =
+        'Sede: ' + sedes[sede];
+
+      formularioPersonal.style.display = 'block';
+      document.getElementById('iniciar').style.display = 'none';
+
+      estado.textContent =
+        'Sede identificada correctamente. Ingresa tus datos.';
+
+      document.getElementById('dni').focus();
+
+    } catch (error) {
+      estado.textContent = 'Error al leer el QR: ' + error.message;
     }
 
-    async function detenerEscaner() {
-      if (escaner) {
-        try {
-          if (escaner.isScanning) await escaner.stop();
-          await escaner.clear();
-        } catch (error) {}
+    procesando = false;
+  }
+
+  formulario.addEventListener('submit', async e => {
+    e.preventDefault();
+
+    if (procesando) return;
+
+    const dni = document.getElementById('dni').value.trim();
+    const pin = document.getElementById('pin').value.trim();
+
+    if (!/^\d{8}$/.test(dni)) {
+      estado.textContent = 'El DNI debe tener exactamente 8 números.';
+      return;
+    }
+
+    if (!/^\d{6}$/.test(pin)) {
+      estado.textContent = 'El PIN debe tener exactamente 6 números.';
+      return;
+    }
+
+    if (!idSedeEscaneada) {
+      estado.textContent = 'Primero debes escanear el QR de tu sede.';
+      return;
+    }
+
+    procesando = true;
+    botonRegistrar.disabled = true;
+    botonRegistrar.textContent = 'REGISTRANDO...';
+
+    estado.textContent = 'Validando identidad y horario...';
+
+    try {
+      const respuesta = await fetch(WORKER_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          dni: dni,
+          pin: pin,
+          idSede: idSedeEscaneada
+        })
+      });
+
+      const datos = await respuesta.json();
+
+      if (!respuesta.ok || datos.correcto !== true) {
+        throw new Error(
+          datos.mensaje || 'No se pudo registrar el ingreso.'
+        );
       }
 
-      escaner = null;
+      estado.textContent =
+        '✅ ' + (datos.mensaje || 'Ingreso registrado correctamente.');
+
+      formularioPersonal.style.display = 'none';
+      document.getElementById('nuevoRegistro').style.display = 'block';
+
+    } catch (error) {
+      estado.textContent = '❌ ' + error.message;
+
+    } finally {
       procesando = false;
-
-      document.getElementById('iniciar').disabled = false;
-      document.getElementById('estado').textContent = 'Cámara detenida.';
+      botonRegistrar.disabled = false;
+      botonRegistrar.textContent = 'REGISTRAR MI INGRESO';
     }
-  </script>
+  });
+
+  async function detenerEscaner() {
+    try {
+      if (escaner) {
+        if (escaner.isScanning) await escaner.stop();
+        await escaner.clear();
+      }
+    } catch (error) {
+      console.error(error);
+    }
+
+    escaner = null;
+    procesando = false;
+
+    document.getElementById('iniciar').disabled = false;
+    estado.textContent = 'Cámara detenida.';
+  }
+
+  async function volverAlEscaner() {
+    await detenerEscaner();
+
+    idSedeEscaneada = '';
+    formulario.reset();
+
+    formularioPersonal.style.display = 'none';
+    document.getElementById('nuevoRegistro').style.display = 'none';
+    document.getElementById('iniciar').style.display = 'block';
+
+    estado.textContent =
+      'Activa la cámara y escanea el QR de tu sede.';
+  }
+
+</script>
+
 </body>
 </html>
